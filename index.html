@@ -2,58 +2,335 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Fire Safety Live Detector</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Fire Safety Detector</title>
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
   <style>
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center; padding: 14px; }
-    h2 { margin: 6px 0 4px; font-size: 1.15rem; text-align: center; }
-    p.sub { margin: 0 0 12px; font-size: 0.82rem; color: #94a3b8; text-align: center; }
-    .viewer { position: relative; width: 100%; max-width: 720px; border-radius: 14px; overflow: hidden; background: #1e293b; border: 1px solid #334155; aspect-ratio: 4/3; }
-    video, canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
-    .controls { width: 100%; max-width: 720px; margin-top: 12px; background: #1e293b; padding: 12px; border-radius: 12px; display: flex; flex-direction: column; gap: 10px; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
-    button { padding: 10px 14px; border-radius: 8px; border: none; font-weight: 600; font-size: 0.9rem; cursor: pointer; }
-    #btnToggle { background: #10b981; color: #06281e; flex: 1; }
-    #btnToggle:disabled { background: #475569; color: #94a3b8; cursor: not-allowed; }
-    #btnToggle.stop { background: #ef4444; color: white; }
-    #btnSwitch { background: #334155; color: #f8fafc; }
-    input[type="range"] { flex: 1; accent-color: #38bdf8; }
-    .stats { display: flex; justify-content: space-between; font-size: 0.85rem; color: #cbd5e1; border-top: 1px solid #334155; padding-top: 8px; }
-    .badge { background: #0ea5e9; color: #082f49; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #000000;
+      color: #f8fafc;
+    }
+
+    .app-container {
+      position: relative;
+      width: 100%;
+      height: 100dvh;
+      max-width: 540px;
+      margin: 0 auto;
+      background: #090d16;
+      overflow: hidden;
+    }
+
+    /* Kamera Full-Screen */
+    video, canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    video.mirror, canvas.mirror {
+      transform: scaleX(-1);
+    }
+
+    /* Header Melayang Atas */
+    .top-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 10;
+      padding: calc(env(safe-area-inset-top, 12px) + 10px) 16px 18px;
+      background: linear-gradient(to bottom, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0));
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .title-group span {
+      font-size: 0.72rem;
+      color: #cbd5e1;
+    }
+
+    .pill-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(15, 23, 42, 0.75);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #f59e0b;
+    }
+
+    .dot.live {
+      background: #10b981;
+      box-shadow: 0 0 8px #10b981;
+    }
+
+    /* Placeholder Tengah Sebelum Kamera Aktif */
+    .placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      color: #94a3b8;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    .placeholder svg {
+      width: 52px;
+      height: 52px;
+      margin-bottom: 12px;
+      opacity: 0.65;
+    }
+
+    .placeholder p {
+      margin: 0;
+      font-size: 0.9rem;
+      max-width: 260px;
+      line-height: 1.45;
+    }
+
+    /* Panel Kontrol Bawah (Thumb-Friendly) */
+    .bottom-sheet {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 10;
+      padding: 16px 16px calc(env(safe-area-inset-bottom, 14px) + 14px);
+      background: linear-gradient(to top, rgba(9, 13, 22, 0.96) 65%, rgba(9, 13, 22, 0.75) 88%, rgba(9, 13, 22, 0));
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Chip Daftar Objek Terdeteksi */
+    .detected-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-height: 26px;
+      justify-content: center;
+    }
+
+    .det-chip {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Baris Slider Confidence */
+    .slider-card {
+      background: rgba(30, 41, 59, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 14px;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .slider-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+      color: #cbd5e1;
+    }
+
+    .slider-header strong {
+      color: #38bdf8;
+      font-size: 0.9rem;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      height: 28px;
+      margin: 0;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+
+    /* Baris Tombol Utama ala Kamera HP */
+    .action-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 2px;
+    }
+
+    .btn-side {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(30, 41, 59, 0.85);
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .btn-side:active {
+      transform: scale(0.94);
+    }
+
+    .btn-main {
+      flex: 1;
+      height: 52px;
+      border-radius: 999px;
+      border: none;
+      background: #10b981;
+      color: #042f2e;
+      font-size: 0.95rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 4px 16px rgba(16, 185, 129, 0.35);
+      transition: background 0.2s, transform 0.1s;
+    }
+
+    .btn-main:active {
+      transform: scale(0.98);
+    }
+
+    .btn-main:disabled {
+      background: #334155;
+      color: #94a3b8;
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    .btn-main.stop {
+      background: #ef4444;
+      color: #ffffff;
+      box-shadow: 0 4px 16px rgba(239, 68, 68, 0.35);
+    }
+
+    .fps-badge {
+      min-width: 56px;
+      text-align: center;
+      font-size: 0.72rem;
+      color: #94a3b8;
+      line-height: 1.2;
+    }
+
+    .fps-badge strong {
+      display: block;
+      color: #f8fafc;
+      font-size: 0.82rem;
+    }
   </style>
 </head>
 <body>
-  <h2>Fire Safety Equipment Detection</h2>
-  <p class="sub">YOLOv8n ONNX (imgsz=800) • Client-Side Web Inference</p>
-
-  <div class="viewer">
+  <div class="app-container">
     <video id="video" autoplay playsinline muted></video>
     <canvas id="overlay"></canvas>
-  </div>
 
-  <div class="controls">
-    <div class="row">
-      <button id="btnToggle" disabled>Memuat Model ONNX...</button>
-      <button id="btnSwitch">Ganti Kamera</button>
+    <!-- Header Atas -->
+    <div class="top-bar">
+      <div class="title-group">
+        <h1>Fire Safety Detector</h1>
+        <span>YOLOv8n • 800px</span>
+      </div>
+      <div class="pill-status">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusTxt">Memuat Model...</span>
+      </div>
     </div>
 
-    <div class="row">
-      <label for="confSlider" style="font-size:0.85rem;">Min Confidence: <strong id="confVal">0.55</strong></label>
-      <input type="range" id="confSlider" min="0.25" max="0.90" step="0.05" value="0.55" />
+    <!-- Placeholder sebelum kamera dinyalakan -->
+    <div id="placeholder" class="placeholder">
+      <svg fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+        <circle cx="12" cy="13" r="3" />
+      </svg>
+      <p id="placeholderTxt">Menyiapkan model deteksi di browser HP...</p>
     </div>
 
-    <div class="stats">
-      <span>Status: <strong id="statusTxt">Loading model...</strong></span>
-      <span>Terdeteksi: <span id="detCount" class="badge">0</span></span>
-      <span>Inference: <strong id="latTxt">- ms</strong></span>
+    <!-- Kontrol Bawah -->
+    <div class="bottom-sheet">
+      <div id="detectedList" class="detected-list"></div>
+
+      <div class="slider-card">
+        <div class="slider-header">
+          <span>Threshold Confidence</span>
+          <strong id="confVal">0.55</strong>
+        </div>
+        <input type="range" id="confSlider" min="0.25" max="0.90" step="0.05" value="0.55" />
+      </div>
+
+      <div class="action-bar">
+        <div class="fps-badge">
+          <strong id="latTxt">- ms</strong>
+          <span>Latency</span>
+        </div>
+
+        <button id="btnToggle" class="btn-main" disabled>Memuat Model...</button>
+
+        <button id="btnSwitch" class="btn-side" title="Ganti Kamera Depan/Belakang" aria-label="Ganti Kamera">
+          <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+        </button>
+      </div>
     </div>
   </div>
 
   <script>
     const MODEL_SIZE = 800;
     const CLASSES = ["fire_estinguisher", "emergency_exit_sign", "hydrant_box"];
+    const LABELS_DISPLAY = {
+      "fire_estinguisher": "APAR",
+      "emergency_exit_sign": "Exit Sign",
+      "hydrant_box": "Hydrant Box"
+    };
     const COLORS = {
       "fire_estinguisher": "#ef4444",
       "emergency_exit_sign": "#22c55e",
@@ -68,20 +345,25 @@
     const confSlider = document.getElementById("confSlider");
     const confVal = document.getElementById("confVal");
     const statusTxt = document.getElementById("statusTxt");
-    const detCount = document.getElementById("detCount");
+    const statusDot = document.getElementById("statusDot");
     const latTxt = document.getElementById("latTxt");
+    const placeholder = document.getElementById("placeholder");
+    const placeholderTxt = document.getElementById("placeholderTxt");
+    const detectedList = document.getElementById("detectedList");
 
     let session = null;
     let stream = null;
     let running = false;
-    let facingMode = "environment";
+    let facingMode = "environment"; // Kamera belakang HP
 
     const prepCanvas = document.createElement("canvas");
     prepCanvas.width = MODEL_SIZE;
     prepCanvas.height = MODEL_SIZE;
     const prepCtx = prepCanvas.getContext("2d", { willReadFrequently: true });
 
-    confSlider.oninput = () => { confVal.textContent = parseFloat(confSlider.value).toFixed(2); };
+    confSlider.oninput = () => {
+      confVal.textContent = parseFloat(confSlider.value).toFixed(2);
+    };
 
     async function loadModel() {
       try {
@@ -90,29 +372,48 @@
         });
         btnToggle.disabled = false;
         btnToggle.textContent = "Mulai Kamera";
-        statusTxt.textContent = "Model Siap";
+        statusTxt.textContent = "Siap";
+        placeholderTxt.textContent = "Tekan 'Mulai Kamera' dan arahkan kamera belakang ke APAR, Exit Sign, atau Hydrant Box.";
       } catch (err) {
-        statusTxt.textContent = "Gagal load model";
-        alert("Gagal memuat best.onnx: " + err.message);
+        statusTxt.textContent = "Error Model";
+        placeholderTxt.textContent = "Gagal memuat best.onnx: " + err.message;
       }
     }
 
     async function startCamera() {
       stopCamera();
       try {
+        // Prioritaskan kamera belakang HP dengan resolusi ideal agar cepat diproses
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: facingMode, width: { ideal: 800 }, height: { ideal: 600 } },
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
           audio: false
         });
+
         video.srcObject = stream;
         await video.play();
+
+        // Mirror hanya jika memakai kamera depan
+        if (facingMode === "user") {
+          video.classList.add("mirror");
+          overlay.classList.add("mirror");
+        } else {
+          video.classList.remove("mirror");
+          overlay.classList.remove("mirror");
+        }
+
+        placeholder.style.display = "none";
         running = true;
         btnToggle.textContent = "Stop Kamera";
         btnToggle.classList.add("stop");
-        statusTxt.textContent = "Live";
+        statusTxt.textContent = facingMode === "environment" ? "Kamera Belakang" : "Kamera Depan";
+        statusDot.classList.add("live");
         detectLoop();
       } catch (err) {
-        alert("Gagal mengakses kamera: " + err.message);
+        alert("Tidak dapat membuka kamera HP: " + err.message + "\nPastikan izin kamera di browser sudah diizinkan.");
       }
     }
 
@@ -123,12 +424,16 @@
         stream = null;
       }
       ctx.clearRect(0, 0, overlay.width, overlay.height);
+      detectedList.innerHTML = "";
+      placeholder.style.display = "flex";
       btnToggle.textContent = "Mulai Kamera";
       btnToggle.classList.remove("stop");
-      statusTxt.textContent = "Stopped";
+      statusTxt.textContent = "Standby";
+      statusDot.classList.remove("live");
     }
 
     btnToggle.onclick = () => running ? stopCamera() : startCamera();
+
     btnSwitch.onclick = () => {
       facingMode = (facingMode === "environment") ? "user" : "environment";
       if (running) startCamera();
@@ -168,7 +473,7 @@
 
     function postprocess(output, confThresh, scale, dx, dy, vw, vh) {
       const data = output.data;
-      const numBoxes = output.dims[2]; // 13125 untuk imgsz=800
+      const numBoxes = output.dims[2];
       const numClasses = CLASSES.length;
       const candidates = [];
 
@@ -210,8 +515,10 @@
       const vw = video.videoWidth, vh = video.videoHeight;
       if (vw === 0) { requestAnimationFrame(detectLoop); return; }
 
-      overlay.width = vw;
-      overlay.height = vh;
+      // Sesuaikan ukuran canvas dengan ukuran tampilannya di layar HP agar bounding box akurat
+      const rect = overlay.getBoundingClientRect();
+      overlay.width = rect.width;
+      overlay.height = rect.height;
 
       const t0 = performance.now();
       const { tensor, scale, dx, dy } = preprocess(vw, vh);
@@ -224,30 +531,49 @@
       const dt = Math.round(performance.now() - t0);
       latTxt.textContent = dt + " ms";
 
-      drawBoxes(dets);
-      if (running) setTimeout(detectLoop, 20);
+      drawBoxes(dets, vw, vh, rect.width, rect.height);
+      if (running) setTimeout(detectLoop, 15);
     }
 
-    function drawBoxes(dets) {
-      ctx.clearRect(0, 0, overlay.width, overlay.height);
-      detCount.textContent = dets.length;
+    function drawBoxes(dets, vw, vh, cw, ch) {
+      ctx.clearRect(0, 0, cw, ch);
+
+      // Hitung offset object-fit: cover agar kotak pas menempel di objek pada layar potret HP
+      const coverScale = Math.max(cw / vw, ch / vh);
+      const offsetX = (cw - vw * coverScale) / 2;
+      const offsetY = (ch - vh * coverScale) / 2;
+
+      detectedList.innerHTML = "";
 
       dets.forEach(d => {
         const color = COLORS[d.label] || "#38bdf8";
-        const text = `${d.label} ${(d.score * 100).toFixed(0)}%`;
+        const shortName = LABELS_DISPLAY[d.label] || d.label;
+        const text = `${shortName} ${(d.score * 100).toFixed(0)}%`;
+
+        const bx1 = d.x1 * coverScale + offsetX;
+        const by1 = d.y1 * coverScale + offsetY;
+        const bw = (d.x2 - d.x1) * coverScale;
+        const bh = (d.y2 - d.y1) * coverScale;
 
         ctx.strokeStyle = color;
-        ctx.lineWidth = 4;
-        ctx.strokeRect(d.x1, d.y1, d.x2 - d.x1, d.y2 - d.y1);
+        ctx.lineWidth = 3;
+        ctx.strokeRect(bx1, by1, bw, bh);
 
-        ctx.font = "bold 16px system-ui, sans-serif";
+        ctx.font = "bold 14px -apple-system, sans-serif";
         const tw = ctx.measureText(text).width;
-        const ty = d.y1 > 26 ? d.y1 - 24 : d.y1;
+        const ty = by1 > 26 ? by1 - 24 : by1;
         ctx.fillStyle = color;
-        ctx.fillRect(d.x1, ty, tw + 12, 24);
+        ctx.fillRect(bx1, ty, tw + 12, 24);
 
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(text, d.x1 + 6, ty + 17);
+        ctx.fillText(text, bx1 + 6, ty + 16);
+
+        // Tambahkan badge ringkasan di bawah
+        const chip = document.createElement("span");
+        chip.className = "det-chip";
+        chip.style.background = color;
+        chip.textContent = text;
+        detectedList.appendChild(chip);
       });
     }
 
