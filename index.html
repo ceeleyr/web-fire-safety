@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Fire Safety Live Detector</title>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center; padding: 14px; }
+    h2 { margin: 6px 0 4px; font-size: 1.15rem; text-align: center; }
+    p.sub { margin: 0 0 12px; font-size: 0.82rem; color: #94a3b8; text-align: center; }
+    .viewer { position: relative; width: 100%; max-width: 720px; border-radius: 14px; overflow: hidden; background: #1e293b; border: 1px solid #334155; aspect-ratio: 4/3; }
+    video, canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+    .controls { width: 100%; max-width: 720px; margin-top: 12px; background: #1e293b; padding: 12px; border-radius: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+    button { padding: 10px 14px; border-radius: 8px; border: none; font-weight: 600; font-size: 0.9rem; cursor: pointer; }
+    #btnToggle { background: #10b981; color: #06281e; flex: 1; }
+    #btnToggle:disabled { background: #475569; color: #94a3b8; cursor: not-allowed; }
+    #btnToggle.stop { background: #ef4444; color: white; }
+    #btnSwitch { background: #334155; color: #f8fafc; }
+    input[type="range"] { flex: 1; accent-color: #38bdf8; }
+    .stats { display: flex; justify-content: space-between; font-size: 0.85rem; color: #cbd5e1; border-top: 1px solid #334155; padding-top: 8px; }
+    .badge { background: #0ea5e9; color: #082f49; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h2>Fire Safety Equipment Detection</h2>
+  <p class="sub">YOLOv8n ONNX (imgsz=800) • Client-Side Web Inference</p>
+
+  <div class="viewer">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="overlay"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="row">
+      <button id="btnToggle" disabled>Memuat Model ONNX...</button>
+      <button id="btnSwitch">Ganti Kamera</button>
+    </div>
+
+    <div class="row">
+      <label for="confSlider" style="font-size:0.85rem;">Min Confidence: <strong id="confVal">0.55</strong></label>
+      <input type="range" id="confSlider" min="0.25" max="0.90" step="0.05" value="0.55" />
+    </div>
+
+    <div class="stats">
+      <span>Status: <strong id="statusTxt">Loading model...</strong></span>
+      <span>Terdeteksi: <span id="detCount" class="badge">0</span></span>
+      <span>Inference: <strong id="latTxt">- ms</strong></span>
+    </div>
+  </div>
+
+  <script>
+    const MODEL_SIZE = 800;
+    const CLASSES = ["fire_estinguisher", "emergency_exit_sign", "hydrant_box"];
+    const COLORS = {
+      "fire_estinguisher": "#ef4444",
+      "emergency_exit_sign": "#22c55e",
+      "hydrant_box": "#f59e0b"
+    };
+
+    const video = document.getElementById("video");
+    const overlay = document.getElementById("overlay");
+    const ctx = overlay.getContext("2d");
+    const btnToggle = document.getElementById("btnToggle");
+    const btnSwitch = document.getElementById("btnSwitch");
+    const confSlider = document.getElementById("confSlider");
+    const confVal = document.getElementById("confVal");
+    const statusTxt = document.getElementById("statusTxt");
+    const detCount = document.getElementById("detCount");
+    const latTxt = document.getElementById("latTxt");
+
+    let session = null;
+    let stream = null;
+    let running = false;
+    let facingMode = "environment";
+
+    const prepCanvas = document.createElement("canvas");
+    prepCanvas.width = MODEL_SIZE;
+    prepCanvas.height = MODEL_SIZE;
+    const prepCtx = prepCanvas.getContext("2d", { willReadFrequently: true });
+
+    confSlider.oninput = () => { confVal.textContent = parseFloat(confSlider.value).toFixed(2); };
+
+    async function loadModel() {
+      try {
+        session = await ort.InferenceSession.create("./best.onnx", {
+          executionProviders: ["wasm"]
+        });
+        btnToggle.disabled = false;
+        btnToggle.textContent = "Mulai Kamera";
+        statusTxt.textContent = "Model Siap";
+      } catch (err) {
+        statusTxt.textContent = "Gagal load model";
+        alert("Gagal memuat best.onnx: " + err.message);
+      }
+    }
+
+    async function startCamera() {
+      stopCamera();
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: facingMode, width: { ideal: 800 }, height: { ideal: 600 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        running = true;
+        btnToggle.textContent = "Stop Kamera";
+        btnToggle.classList.add("stop");
+        statusTxt.textContent = "Live";
+        detectLoop();
+      } catch (err) {
+        alert("Gagal mengakses kamera: " + err.message);
+      }
+    }
+
+    function stopCamera() {
+      running = false;
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      btnToggle.textContent = "Mulai Kamera";
+      btnToggle.classList.remove("stop");
+      statusTxt.textContent = "Stopped";
+    }
+
+    btnToggle.onclick = () => running ? stopCamera() : startCamera();
+    btnSwitch.onclick = () => {
+      facingMode = (facingMode === "environment") ? "user" : "environment";
+      if (running) startCamera();
+    };
+
+    function preprocess(vw, vh) {
+      const scale = Math.min(MODEL_SIZE / vw, MODEL_SIZE / vh);
+      const nw = Math.round(vw * scale);
+      const nh = Math.round(vh * scale);
+      const dx = Math.floor((MODEL_SIZE - nw) / 2);
+      const dy = Math.floor((MODEL_SIZE - nh) / 2);
+
+      prepCtx.fillStyle = "#727272";
+      prepCtx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE);
+      prepCtx.drawImage(video, dx, dy, nw, nh);
+
+      const imgData = prepCtx.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE).data;
+      const floatData = new Float32Array(3 * MODEL_SIZE * MODEL_SIZE);
+      const area = MODEL_SIZE * MODEL_SIZE;
+
+      for (let i = 0; i < area; i++) {
+        floatData[i] = imgData[i * 4] / 255.0;
+        floatData[i + area] = imgData[i * 4 + 1] / 255.0;
+        floatData[i + 2 * area] = imgData[i * 4 + 2] / 255.0;
+      }
+      return { tensor: new ort.Tensor("float32", floatData, [1, 3, MODEL_SIZE, MODEL_SIZE]), scale, dx, dy };
+    }
+
+    function iou(a, b) {
+      const x1 = Math.max(a.x1, b.x1), y1 = Math.max(a.y1, b.y1);
+      const x2 = Math.min(a.x2, b.x2), y2 = Math.min(a.y2, b.y2);
+      const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+      const areaA = (a.x2 - a.x1) * (a.y2 - a.y1);
+      const areaB = (b.x2 - b.x1) * (b.y2 - b.y1);
+      return inter / (areaA + areaB - inter + 1e-6);
+    }
+
+    function postprocess(output, confThresh, scale, dx, dy, vw, vh) {
+      const data = output.data;
+      const numBoxes = output.dims[2]; // 13125 untuk imgsz=800
+      const numClasses = CLASSES.length;
+      const candidates = [];
+
+      for (let i = 0; i < numBoxes; i++) {
+        let bestCls = 0, bestScore = 0;
+        for (let c = 0; c < numClasses; c++) {
+          const score = data[(4 + c) * numBoxes + i];
+          if (score > bestScore) { bestScore = score; bestCls = c; }
+        }
+        if (bestScore < confThresh) continue;
+
+        const cx = data[0 * numBoxes + i];
+        const cy = data[1 * numBoxes + i];
+        const w = data[2 * numBoxes + i];
+        const h = data[3 * numBoxes + i];
+
+        const x1 = Math.max(0, ((cx - w / 2) - dx) / scale);
+        const y1 = Math.max(0, ((cy - h / 2) - dy) / scale);
+        const x2 = Math.min(vw, ((cx + w / 2) - dx) / scale);
+        const y2 = Math.min(vh, ((cy + h / 2) - dy) / scale);
+
+        candidates.push({ x1, y1, x2, y2, score: bestScore, label: CLASSES[bestCls] });
+      }
+
+      candidates.sort((a, b) => b.score - a.score);
+      const finalBoxes = [];
+      while (candidates.length > 0) {
+        const top = candidates.shift();
+        finalBoxes.push(top);
+        for (let i = candidates.length - 1; i >= 0; i--) {
+          if (iou(top, candidates[i]) > 0.45) candidates.splice(i, 1);
+        }
+      }
+      return finalBoxes;
+    }
+
+    async function detectLoop() {
+      if (!running) return;
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (vw === 0) { requestAnimationFrame(detectLoop); return; }
+
+      overlay.width = vw;
+      overlay.height = vh;
+
+      const t0 = performance.now();
+      const { tensor, scale, dx, dy } = preprocess(vw, vh);
+      const feeds = {};
+      feeds[session.inputNames[0]] = tensor;
+      const results = await session.run(feeds);
+      const output = results[session.outputNames[0]];
+
+      const dets = postprocess(output, parseFloat(confSlider.value), scale, dx, dy, vw, vh);
+      const dt = Math.round(performance.now() - t0);
+      latTxt.textContent = dt + " ms";
+
+      drawBoxes(dets);
+      if (running) setTimeout(detectLoop, 20);
+    }
+
+    function drawBoxes(dets) {
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      detCount.textContent = dets.length;
+
+      dets.forEach(d => {
+        const color = COLORS[d.label] || "#38bdf8";
+        const text = `${d.label} ${(d.score * 100).toFixed(0)}%`;
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(d.x1, d.y1, d.x2 - d.x1, d.y2 - d.y1);
+
+        ctx.font = "bold 16px system-ui, sans-serif";
+        const tw = ctx.measureText(text).width;
+        const ty = d.y1 > 26 ? d.y1 - 24 : d.y1;
+        ctx.fillStyle = color;
+        ctx.fillRect(d.x1, ty, tw + 12, 24);
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(text, d.x1 + 6, ty + 17);
+      });
+    }
+
+    loadModel();
+  </script>
+</body>
+</html>
